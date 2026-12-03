@@ -17,28 +17,7 @@ These are validation results from one recent time window, not a guarantee of pro
 
 ## Problem formulation
 
-The raw training table is a dense daily panel indexed by date `t`, store `s`, and product family `f`. For each panel row, the target is nonnegative unit demand:
-
-Let $y_{t,s,f}$ denote the observed unit sales on date $t$, at store $s$, for product family $f$:
-
-
-### RMSLE
-
-$$
-\mathrm{RMSLE}
-=
-\sqrt{\frac{1}{N}\sum_{i=1}^{N}
-\left[\ln(1+\hat{y}_i)-\ln(1+y_i)\right]^2}
-$$
-
-### WAPE
-
-$$
-\mathrm{WAPE}
-=
-\frac{\sum_{i=1}^{N}|\hat{y}_i-y_i|}
-{\sum_{i=1}^{N}|y_i|}
-$$
+The raw training table is a dense daily panel indexed by date $t$, store $s$, and product family $f$. Let $y_{t,s,f} \ge 0$ denote the observed unit sales on date $t$, at store $s$, for product family $f$. Evaluation metrics are defined in [Evaluation metrics](#evaluation-metrics).
 
 There are 54 stores and 33 product families, giving 1,782 series per date. The required forecast horizon is 16 days, so the final model estimates:
 
@@ -81,9 +60,7 @@ Promotions, calendar fields, holidays, store metadata, and oil prices are treate
 
 ### Evaluation metrics
 
-The primary metric is root mean squared logarithmic error:
-
-For $N$ validation observations, RMSLE is:
+The primary metric is root mean squared logarithmic error (RMSLE). For $N$ validation observations:
 
 $$
 \operatorname{RMSLE}
@@ -101,7 +78,7 @@ $$
 
 RMSLE emphasizes proportional accuracy and limits domination by the highest-volume families. Lower values are better.
 
-The secondary operational metric is total absolute error normalized by total actual demand. It is labeled WMAE in the project artifacts:
+The secondary operational metric is total absolute error normalized by total actual demand. It is labeled WMAE in the project artifacts (it is equivalent to WAPE):
 
 $$
 \operatorname{WMAE}
