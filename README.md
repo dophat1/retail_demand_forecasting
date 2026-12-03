@@ -39,10 +39,16 @@ $$
 Predictions are returned to the original sales scale and clipped to the nonnegative domain:
 
 $$
-\hat{y}_{t,s,f}
-=
-\max\left(0,\exp\left(\hat{z}_{t,s,f}\right)-1\right).
+\hat{y}_{t,s,f} = \max\left(0,\exp(\hat{z}_{t,s,f})-1\right)
 $$
+
+Where:
+
+- $t$: time index
+- $s$: store index
+- $f$: product family index
+- $y$: original sales value
+- $z$: log-transformed sales value
 
 This transformation reduces the influence of very large sales values and makes the optimization target more consistent with RMSLE.
 
@@ -67,44 +73,44 @@ Promotions, calendar fields, holidays, store metadata, and oil prices are treate
 The primary metric is root mean squared logarithmic error (RMSLE). For $N$ validation observations:
 
 $$
-\operatorname{RMSLE}
-=
-\sqrt{
-\frac{1}{N}
-\sum_{i=1}^{N}
-\left[
-\log\left(1+\hat{y}_i\right)
--
-\log\left(1+y_i\right)
-\right]^2
-}.
+\mathrm{RMSLE} = \sqrt{\frac{1}{N}\sum_{i=1}^{N}\left[\log(1+\hat{y}_i)-\log(1+y_i)\right]^2}
 $$
+
+Where:
+
+- $N$: total number of validation observations
+- $y_i$: actual sales value
+- $\hat{y}_i$: predicted sales value
 
 RMSLE emphasizes proportional accuracy and limits domination by the highest-volume families. Lower values are better.
 
 The secondary operational metric is total absolute error normalized by total actual demand. It is labeled WMAE in the project artifacts (it is equivalent to WAPE):
 
-$$
-\operatorname{WMAE}
-=
-\frac{
-\sum_{i=1}^{N}\left|\hat{y}_i-y_i\right|
-}{
-\sum_{i=1}^{N}\left|y_i\right|
-}.
-$$
+### Weighted Absolute Percentage Error (WAPE)
 
-Signed bias is also reported:
+WAPE measures the total absolute forecast error relative to the total actual sales volume:
 
 $$
-\operatorname{Bias}
-=
-\frac{
-\sum_{i=1}^{N}\left(\hat{y}_i-y_i\right)
-}{
-\sum_{i=1}^{N}y_i
-}.
+\mathrm{WAPE} = \frac{\sum_{i=1}^{N}|\hat{y}_i-y_i|}{\sum_{i=1}^{N}|y_i|}
 $$
+
+A lower WAPE indicates better forecasting performance. For example, a WAPE of 20% means that the total absolute forecast error represents 20% of the actual sales volume.
+
+### Signed Forecast Bias
+
+Signed forecast bias measures whether the model systematically overestimates or underestimates demand:
+
+$$
+\mathrm{Bias} = \frac{\sum_{i=1}^{N}(\hat{y}_i-y_i)}{\sum_{i=1}^{N}y_i}
+$$
+
+Interpretation:
+
+- Positive bias: systematic overforecasting.
+- Negative bias: systematic underforecasting.
+- Zero bias: no aggregate forecast bias.
+
+Both metrics can be multiplied by 100 to express their values as percentages. They require a nonzero denominator.
 
 Positive bias indicates aggregate over-forecasting and excess-inventory risk; negative bias indicates under-forecasting and stockout risk.
 
@@ -338,21 +344,34 @@ The model output represents expected demand, not a finished purchase order. Inve
 
 Monitor RMSLE, WMAE, signed bias, stockouts, and waste after each forecast cycle. Review difficult or intermittent families more carefully, and retain the seasonal baseline as a transparent fallback if the feature pipeline or model is unavailable.
 
-For a store–family series, a minimal order calculation can be written as:
+### Inventory Replenishment
+
+For each store–product family combination, a simplified replenishment quantity can be calculated as:
 
 $$
-Q
-=
-\max\left(
-0,\;
-\hat{D}_{L}
-+ SS
-- I_{\text{on hand}}
-- I_{\text{inbound}}
-\right),
+Q = \max\left(0,\hat{D}_L + SS - I_{\mathrm{onhand}} - I_{\mathrm{inbound}}\right)
 $$
 
-where $Q$ is the proposed order quantity, $\hat{D}_{L}$ is forecast demand during supplier lead time $L$, $SS$ is safety stock, $I_{\text{on hand}}$ is available inventory, and $I_{\text{inbound}}$ is confirmed inbound inventory.
+Where:
+
+- $Q$: proposed replenishment order quantity
+- $L$: supplier lead time in days
+- $\hat{D}_L$: cumulative forecast demand during the lead time
+- $SS$: safety stock
+- $I_{\mathrm{onhand}}$: current available inventory
+- $I_{\mathrm{inbound}}$: confirmed inbound inventory expected within the lead time
+
+The cumulative forecast demand is calculated as:
+
+$$
+\hat{D}_L = \sum_{h=1}^{L}\hat{y}_{t+h,s,f}
+$$
+
+The replenishment logic translates demand forecasts into actionable inventory decisions. Safety stock provides a buffer against demand uncertainty, while existing and incoming inventory are deducted to avoid unnecessary orders.
+
+The maximum function ensures that the proposed order quantity remains nonnegative.
+
+This formulation represents a simplified replenishment policy and does not account for supplier constraints, minimum order quantities, backorders, or inventory holding costs.
 
 The result must then be rounded to supplier case packs and constrained by shelf life, capacity, minimum order quantities, and business approval rules. Safety stock should be derived from an uncertainty estimate and service-level target rather than applying one arbitrary percentage to every series.
 
