@@ -21,8 +21,22 @@ The raw training table is a dense daily panel indexed by date `t`, store `s`, an
 
 Let $y_{t,s,f}$ denote the observed unit sales on date $t$, at store $s$, for product family $f$:
 
+### RMSLE
+
 $$
-y_{t,s,f} \in \mathbb{R}_{\ge 0}.
+\operatorname{RMSLE}
+=
+\sqrt{\frac{1}{N}\sum_{i=1}^{N}
+\left[\ln(1+\hat{y}_i)-\ln(1+y_i)\right]^2}
+$$
+
+### WAPE
+
+$$
+\operatorname{WAPE}
+=
+\frac{\sum_{i=1}^{N}|\hat{y}_i-y_i|}
+{\sum_{i=1}^{N}|y_i|}
 $$
 
 There are 54 stores and 33 product families, giving 1,782 series per date. The required forecast horizon is 16 days, so the final model estimates:
