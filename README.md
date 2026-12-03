@@ -15,6 +15,62 @@ LightGBM improves RMSLE by approximately 16.2% over the selected baseline. On th
 
 These are validation results from one recent time window, not a guarantee of production performance. Rolling backtests and ongoing monitoring are recommended before operational deployment.
 
+## Problem formulation
+
+The raw training table is a dense daily panel indexed by date `t`, store `s`, and product family `f`. For each panel row, the target is nonnegative unit demand:
+
+```text
+y[t,s,f] = sales observed on date t at store s for family f
+```
+
+There are 54 stores and 33 product families, giving 1,782 series per date. The required forecast horizon is 16 days, so the final model estimates:
+
+```text
+y_hat[t+h,s,f],  h = 1, ..., 16
+```
+
+The model is trained on the transformed target `z = log(1 + y)`. Predictions are returned to the original scale with `y_hat = max(0, exp(z_hat) - 1)`. This transformation reduces the influence of very large sales values and makes the optimization target more consistent with RMSLE.
+
+The supervised-learning table starts on 2015-08-01. Earlier rows remain available as history for long lags, including the 364-day feature, but are not used as training targets. This limits memory and training time while retaining approximately two recent years of labeled observations.
+
+## Validation protocol and leakage controls
+
+The validation origin is 2017-07-30. The following 16 dates, 2017-07-31 through 2017-08-15, are hidden from the forecasting process and used only for scoring.
+
+A random train/test split would be invalid because it would mix future and past observations from the same time series. This project instead uses fixed-origin recursive validation:
+
+1. Fit feature transformations and the model using targets dated on or before 2017-07-30.
+2. Predict 2017-07-31 using only information available at the forecast origin.
+3. Append that prediction to the sales history.
+4. Build the next day's lag features from historical observations and earlier predictions—not actual validation sales.
+5. Repeat until all 16 validation dates have been forecast.
+
+Promotions, calendar fields, holidays, store metadata, and oil prices are treated as known exogenous inputs. Sales-derived variables are always shifted by at least one day. The row-level recursive predictions are saved to `reports/lightgbm_validation_predictions.csv` so the leakage-safe evaluation can be audited separately from training.
+
+### Evaluation metrics
+
+The primary metric is root mean squared logarithmic error:
+
+```text
+RMSLE = sqrt(mean((log(1 + y_hat) - log(1 + y))²))
+```
+
+RMSLE emphasizes proportional accuracy and limits domination by the highest-volume families. Lower values are better.
+
+The secondary operational metric is weighted mean absolute error normalized by total actual demand:
+
+```text
+WMAE = sum(abs(y_hat - y)) / sum(abs(y))
+```
+
+Signed bias is also reported:
+
+```text
+bias = sum(y_hat - y) / sum(y)
+```
+
+Positive bias indicates aggregate over-forecasting and excess-inventory risk; negative bias indicates under-forecasting and stockout risk.
+
 ## Notebook workflow
 
 Run the notebooks in numerical order:
@@ -27,19 +83,79 @@ Run the notebooks in numerical order:
 
 All notebooks are configured to use the project kernel named `Python (.venv retail_demand_forecasting)`.
 
-## Features
+## Feature engineering
 
-The trained model uses 24 predictors, including:
+The model uses 24 predictors. Features are built at the date–store–family level and stored in a fixed column order in `data/ml_feature_metadata.json`.
 
-- Sales lags at 1, 7, 14, 21, 28, and 364 days
-- Four-week same-weekday sales mean and variability
-- Current and lagged promotions
-- Day of week, month, day of month, day of year, and payday indicators
-- Store number, type, cluster, city, and state
-- Product-family encoding
-- National holidays and oil prices
+| Feature group | Columns | Rationale |
+|---|---|---|
+| Series identity | `store_nbr`, `family_code` | Lets the trees learn different demand levels and behavior by store and family. |
+| Current promotion | `onpromotion` | Represents the number of promoted items for the forecast row. |
+| Calendar | `day_of_week`, `month`, `day_of_month`, `day_of_year`, `year` | Captures weekly, monthly, annual, and long-term effects. |
+| Retail calendar | `is_payday`, `is_national_holiday` | Represents mid-month/month-end pay cycles and national non-work holidays. |
+| Store metadata | `cluster`, `city_code`, `state_code`, `type_code` | Captures store format and geographic differences. |
+| External signal | `oil_price` | Provides a macroeconomic time-varying input available in the source data. |
+| Sales history | `sales_lag_1`, `sales_lag_7`, `sales_lag_14`, `sales_lag_21`, `sales_lag_28`, `sales_lag_364` | Captures immediate momentum, weekly seasonality, and approximate annual recurrence. |
+| Promotion history | `promo_lag_7` | Helps distinguish demand changes associated with recent promotional state. |
+| Weekly summary | `sales_weekly_mean_4`, `sales_weekly_std_4` | Summarizes level and variability across the previous four matching weekdays. |
 
-The model predicts `log(1 + sales)`, aligning training with RMSLE. Test and validation forecasts are made recursively to prevent actual future sales from entering lag features.
+Categorical fields are deterministically encoded as integer codes. They are passed to LightGBM as numeric predictors in the current implementation rather than declared as native categorical features. Missing lag rows are removed from the supervised training table; recursive validation and test forecasting always have sufficient history for every configured lag.
+
+## Baseline specification
+
+Notebook 01 evaluates five interpretable forecasts before any machine-learning model is trained:
+
+- Zero forecast as a sanity check
+- Seven-day seasonal naive forecast
+- Mean of sales at lags 7, 14, 21, and 28
+- Four-week seasonal mean adjusted by a shrunk family-level promotion effect
+- A blend containing 35% seven-day seasonal demand and 65% promotion-adjusted four-week demand
+
+The promotion effect is estimated from the previous year as the difference between mean promoted and non-promoted log sales for each family. It is shrunk toward zero for small promoted samples and capped to avoid unstable extrapolation. The blended forecast achieved the strongest baseline RMSLE of 0.5073.
+
+## LightGBM specification
+
+The trained estimator is `lightgbm.LGBMRegressor` with a squared-error objective on `log(1 + sales)`.
+
+| Parameter | Value |
+|---|---:|
+| `objective` | `regression_l2` |
+| `n_estimators` | 500 |
+| `learning_rate` | 0.05 |
+| `num_leaves` | 64 |
+| `max_depth` | -1 |
+| `min_child_samples` | 100 |
+| `subsample` | 0.85 |
+| `colsample_bytree` | 0.90 |
+| `reg_lambda` | 0.20 |
+| `random_state` | 42 |
+
+The validation model is fit only on pre-holdout rows. After the model configuration wins against the baseline, Notebook 04 refits the same specification on every eligible labeled row, including the former holdout, and saves `reports/lightgbm_final_model.txt`.
+
+`subsample=0.85` is recorded in the estimator configuration, but LightGBM's default `subsample_freq=0` leaves row subsampling inactive. Column subsampling remains active through `colsample_bytree=0.90`. Set a positive `subsample_freq` in a future experiment if stochastic row bagging is intended.
+
+No hyperparameter search is performed in the current workflow. The comparison therefore measures a fixed, reproducible model against the baseline rather than reporting the best result from repeated tuning on the same holdout.
+
+## Recursive inference
+
+The same inference rule is used for validation and test forecasting. In simplified form:
+
+```python
+sales_history = observed_sales.copy()
+
+for date in forecast_dates:
+    X_date = build_features(
+        date=date,
+        historical_sales=sales_history,
+        known_promotions=promotions,
+        store_metadata=stores,
+        known_external_data=external_data,
+    )
+    prediction = np.clip(np.expm1(model.predict(X_date)), 0, None)
+    sales_history = append(sales_history, prediction)
+```
+
+This procedure accurately represents a 16-step-ahead deployment scenario, but it also allows forecast error to propagate through short lags. That behavior is visible in the daily evaluation charts and should be included in any future backtesting design.
 
 ## Project structure
 
@@ -108,6 +224,54 @@ Running the full workflow creates files under `reports/`, including:
 
 It also creates `data/ml_training_features.pkl`, the reusable feature table consumed by the model notebooks.
 
+### Artifact lineage
+
+| Producer | Artifact | Consumer |
+|---|---|---|
+| Notebook 01 | `validation_metrics.csv` | Notebook 03 baseline comparison |
+| Notebook 02 | `ml_training_features.pkl` | Notebooks 03 and 04 model fitting |
+| Notebook 02 | `ml_feature_metadata.json` | Notebooks 03 and 04 feature ordering and family codes |
+| Notebook 03 | `lightgbm_validation_model.txt` | Validation audit and debugging |
+| Notebook 03 | `lightgbm_validation_predictions.csv` | Notebook 05 evaluation |
+| Notebook 03 | `lightgbm_feature_importance.csv` | Notebook 05 diagnostics |
+| Notebook 04 | `lightgbm_final_model.txt` | Final persisted model |
+| Notebook 04 | `submission_lightgbm.csv` | Test submission or downstream demand plan |
+| Notebook 05 | `evaluation_*.csv` and `evaluation_*.png` | Technical review and monitoring design |
+
+Because `data/*` and `reports/*` are ignored, a fresh clone must recreate these artifacts by running the notebooks in order. The `.gitkeep` files preserve the otherwise empty directories.
+
+## Reproducibility checks
+
+The executed notebooks contain their outputs and use `random_state=42` for LightGBM. The final submission is checked before it is written:
+
+- Exactly 28,512 rows
+- One unique prediction per test ID
+- No missing or infinite values
+- No negative sales forecasts
+
+The expected validation comparison is:
+
+```text
+LightGBM RMSLE: 0.425159
+LightGBM WMAE:  0.160027
+Baseline RMSLE: 0.507331
+Baseline WMAE:  0.207011
+```
+
+Small numerical differences may occur across LightGBM, compiler, operating-system, or thread-runtime versions. A material difference should trigger checks of feature order, date boundaries, categorical encodings, row sorting, and recursive lag construction.
+
+## Technical limitations
+
+- Validation uses only one 16-day origin. It does not measure variance across seasons, holidays, or disruption periods.
+- The model produces point forecasts only. It does not estimate prediction intervals, quantiles, or stockout probabilities.
+- Local and regional holidays are not yet mapped to individual stores; only national holidays enter the model.
+- Oil prices are forward/backward filled and treated as known external inputs, without explicit publication-lag modeling.
+- Store and family codes are numeric labels. Native categorical handling or target-safe encodings may improve generalization.
+- Recursive inference exposes the model to its own prediction errors, while supervised training uses observed historical lags. This train/inference mismatch may grow with the forecast horizon.
+- Promotions are represented by item counts, but the dataset does not provide discount depth, display placement, or promotion mechanics.
+- No systematic hyperparameter tuning, probabilistic calibration, hierarchical reconciliation, or rolling-origin model selection is currently implemented.
+- Feature importance is split-based and should not be interpreted as a causal effect. Correlated lag features can divide or distort apparent importance.
+
 ## Using the forecast
 
 The model output represents expected demand, not a finished purchase order. Inventory decisions should also account for:
@@ -119,3 +283,19 @@ The model output represents expected demand, not a finished purchase order. Inve
 - Different costs for stockouts and excess inventory
 
 Monitor RMSLE, WMAE, signed bias, stockouts, and waste after each forecast cycle. Review difficult or intermittent families more carefully, and retain the seasonal baseline as a transparent fallback if the feature pipeline or model is unavailable.
+
+For a replenishment system, a minimal order calculation could take the form:
+
+```text
+order_quantity = max(
+    0,
+    forecast_during_lead_time
+    + safety_stock
+    - inventory_on_hand
+    - confirmed_inbound_inventory
+)
+```
+
+The result must then be rounded to supplier case packs and constrained by shelf life, capacity, minimum order quantities, and business approval rules. Safety stock should be derived from an uncertainty estimate and service-level target rather than applying one arbitrary percentage to every series.
+
+In production, log the model version, feature timestamp, forecast creation time, forecast horizon, prediction, actual sales when available, and any human override. This supports drift detection, post-event analysis, and reproducible inventory decisions.
