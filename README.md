@@ -19,7 +19,7 @@ These are validation results from one recent time window, not a guarantee of pro
 
 The raw training table is a dense daily panel indexed by date `t`, store `s`, and product family `f`. For each panel row, the target is nonnegative unit demand:
 
-Let \(y_{t,s,f}\) denote the observed unit sales on date \(t\), at store \(s\), for product family \(f\):
+Let $y_{t,s,f}$ denote the observed unit sales on date $t$, at store $s$, for product family $f$:
 
 $$
 y_{t,s,f} \in \mathbb{R}_{\ge 0}.
@@ -68,7 +68,7 @@ Promotions, calendar fields, holidays, store metadata, and oil prices are treate
 
 The primary metric is root mean squared logarithmic error:
 
-For \(N\) validation observations, RMSLE is:
+For $N$ validation observations, RMSLE is:
 
 $$
 \operatorname{RMSLE}
@@ -86,7 +86,7 @@ $$
 
 RMSLE emphasizes proportional accuracy and limits domination by the highest-volume families. Lower values are better.
 
-The secondary operational metric is weighted mean absolute error normalized by total actual demand:
+The secondary operational metric is total absolute error normalized by total actual demand. It is labeled WMAE in the project artifacts:
 
 $$
 \operatorname{WMAE}
@@ -325,8 +325,6 @@ The model output represents expected demand, not a finished purchase order. Inve
 
 Monitor RMSLE, WMAE, signed bias, stockouts, and waste after each forecast cycle. Review difficult or intermittent families more carefully, and retain the seasonal baseline as a transparent fallback if the feature pipeline or model is unavailable.
 
-For a replenishment system, a minimal order calculation could take the form:
-
 For a store–family series, a minimal order calculation can be written as:
 
 $$
@@ -341,7 +339,7 @@ Q
 \right),
 $$
 
-where \(Q\) is the proposed order quantity, \(\hat{D}_{L}\) is forecast demand during supplier lead time \(L\), \(SS\) is safety stock, \(I_{\text{on hand}}\) is available inventory, and \(I_{\text{inbound}}\) is confirmed inbound inventory.
+where $Q$ is the proposed order quantity, $\hat{D}_{L}$ is forecast demand during supplier lead time $L$, $SS$ is safety stock, $I_{\text{on hand}}$ is available inventory, and $I_{\text{inbound}}$ is confirmed inbound inventory.
 
 The result must then be rounded to supplier case packs and constrained by shelf life, capacity, minimum order quantities, and business approval rules. Safety stock should be derived from an uncertainty estimate and service-level target rather than applying one arbitrary percentage to every series.
 
