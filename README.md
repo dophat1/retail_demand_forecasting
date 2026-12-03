@@ -19,17 +19,34 @@ These are validation results from one recent time window, not a guarantee of pro
 
 The raw training table is a dense daily panel indexed by date `t`, store `s`, and product family `f`. For each panel row, the target is nonnegative unit demand:
 
-```text
-y[t,s,f] = sales observed on date t at store s for family f
-```
+Let \(y_{t,s,f}\) denote the observed unit sales on date \(t\), at store \(s\), for product family \(f\):
+
+$$
+y_{t,s,f} \in \mathbb{R}_{\ge 0}.
+$$
 
 There are 54 stores and 33 product families, giving 1,782 series per date. The required forecast horizon is 16 days, so the final model estimates:
 
-```text
-y_hat[t+h,s,f],  h = 1, ..., 16
-```
+$$
+\hat{y}_{t+h,s,f},
+\qquad h \in \{1,2,\ldots,16\}.
+$$
 
-The model is trained on the transformed target `z = log(1 + y)`. Predictions are returned to the original scale with `y_hat = max(0, exp(z_hat) - 1)`. This transformation reduces the influence of very large sales values and makes the optimization target more consistent with RMSLE.
+The model is trained on the log-transformed target:
+
+$$
+z_{t,s,f} = \log\left(1 + y_{t,s,f}\right).
+$$
+
+Predictions are returned to the original sales scale and clipped to the nonnegative domain:
+
+$$
+\hat{y}_{t,s,f}
+=
+\max\left(0,\exp\left(\hat{z}_{t,s,f}\right)-1\right).
+$$
+
+This transformation reduces the influence of very large sales values and makes the optimization target more consistent with RMSLE.
 
 The supervised-learning table starts on 2015-08-01. Earlier rows remain available as history for long lags, including the 364-day feature, but are not used as training targets. This limits memory and training time while retaining approximately two recent years of labeled observations.
 
@@ -51,23 +68,47 @@ Promotions, calendar fields, holidays, store metadata, and oil prices are treate
 
 The primary metric is root mean squared logarithmic error:
 
-```text
-RMSLE = sqrt(mean((log(1 + y_hat) - log(1 + y))²))
-```
+For \(N\) validation observations, RMSLE is:
+
+$$
+\operatorname{RMSLE}
+=
+\sqrt{
+\frac{1}{N}
+\sum_{i=1}^{N}
+\left[
+\log\left(1+\hat{y}_i\right)
+-
+\log\left(1+y_i\right)
+\right]^2
+}.
+$$
 
 RMSLE emphasizes proportional accuracy and limits domination by the highest-volume families. Lower values are better.
 
 The secondary operational metric is weighted mean absolute error normalized by total actual demand:
 
-```text
-WMAE = sum(abs(y_hat - y)) / sum(abs(y))
-```
+$$
+\operatorname{WMAE}
+=
+\frac{
+\sum_{i=1}^{N}\left|\hat{y}_i-y_i\right|
+}{
+\sum_{i=1}^{N}\left|y_i\right|
+}.
+$$
 
 Signed bias is also reported:
 
-```text
-bias = sum(y_hat - y) / sum(y)
-```
+$$
+\operatorname{Bias}
+=
+\frac{
+\sum_{i=1}^{N}\left(\hat{y}_i-y_i\right)
+}{
+\sum_{i=1}^{N}y_i
+}.
+$$
 
 Positive bias indicates aggregate over-forecasting and excess-inventory risk; negative bias indicates under-forecasting and stockout risk.
 
@@ -286,15 +327,21 @@ Monitor RMSLE, WMAE, signed bias, stockouts, and waste after each forecast cycle
 
 For a replenishment system, a minimal order calculation could take the form:
 
-```text
-order_quantity = max(
-    0,
-    forecast_during_lead_time
-    + safety_stock
-    - inventory_on_hand
-    - confirmed_inbound_inventory
-)
-```
+For a store–family series, a minimal order calculation can be written as:
+
+$$
+Q
+=
+\max\left(
+0,\;
+\hat{D}_{L}
++ SS
+- I_{\text{on hand}}
+- I_{\text{inbound}}
+\right),
+$$
+
+where \(Q\) is the proposed order quantity, \(\hat{D}_{L}\) is forecast demand during supplier lead time \(L\), \(SS\) is safety stock, \(I_{\text{on hand}}\) is available inventory, and \(I_{\text{inbound}}\) is confirmed inbound inventory.
 
 The result must then be rounded to supplier case packs and constrained by shelf life, capacity, minimum order quantities, and business approval rules. Safety stock should be derived from an uncertainty estimate and service-level target rather than applying one arbitrary percentage to every series.
 
