@@ -13,6 +13,10 @@ Models are compared on the final 16 days of the training data, from 2017-07-31 t
 
 LightGBM improves RMSLE by approximately 16.2% over the selected baseline. On this holdout it has a small positive sales bias of approximately 3.8%, indicating slight overall over-forecasting.
 
+![LightGBM and baseline validation metrics](docs/images/model_comparison.png)
+
+*LightGBM improves both the proportional-error objective (RMSLE) and aggregate unit error (WMAE) relative to the selected seasonal baseline.*
+
 These are validation results from one recent time window, not a guarantee of production performance. Rolling backtests and ongoing monitoring are recommended before operational deployment.
 
 ## Problem formulation
@@ -104,6 +108,14 @@ $$
 
 Positive bias indicates aggregate over-forecasting and excess-inventory risk; negative bias indicates under-forecasting and stockout risk.
 
+![Actual and predicted daily validation sales](docs/images/daily_actual_vs_predicted.png)
+
+*Daily totals show that the model follows the broad demand pattern but over-forecasts several dates late in the recursive horizon, consistent with the positive aggregate bias.*
+
+![Prediction calibration and log-error distribution](docs/images/calibration_and_errors.png)
+
+*The calibration plot compares row-level predictions with actual sales; the log-error histogram shows the direction and spread of multiplicative forecast errors.*
+
 ## Notebook workflow
 
 Run the notebooks in numerical order:
@@ -169,6 +181,10 @@ The validation model is fit only on pre-holdout rows. After the model configurat
 
 No hyperparameter search is performed in the current workflow. The comparison therefore measures a fixed, reproducible model against the baseline rather than reporting the best result from repeated tuning on the same holdout.
 
+![LightGBM split-based feature importance](docs/images/feature_importance.png)
+
+*Split importance indicates that calendar position, recent sales, product family, and the four-week seasonal mean are used frequently by the fitted trees. Importance is diagnostic rather than causal.*
+
 ## Recursive inference
 
 The same inference rule is used for validation and test forecasting. In simplified form:
@@ -195,6 +211,7 @@ This procedure accurately represents a 16-step-ahead deployment scenario, but it
 ```text
 retail_demand_forecasting/
 ├── data/                 # Source CSVs and generated feature tables (ignored)
+├── docs/images/          # Tracked figures embedded in this README
 ├── notebooks/            # Executed analysis and modeling notebooks
 ├── reports/              # Models, forecasts, metrics, and figures (ignored)
 ├── .gitignore
@@ -304,6 +321,10 @@ Small numerical differences may occur across LightGBM, compiler, operating-syste
 - Promotions are represented by item counts, but the dataset does not provide discount depth, display placement, or promotion mechanics.
 - No systematic hyperparameter tuning, probabilistic calibration, hierarchical reconciliation, or rolling-origin model selection is currently implemented.
 - Feature importance is split-based and should not be interpreted as a causal effect. Correlated lag features can divide or distort apparent importance.
+
+![Validation performance by product family and store type](docs/images/segment_performance.png)
+
+*Segment diagnostics reveal substantial variation in accuracy. Difficult product families require more conservative operational treatment than stable segments, even when the overall model score is strong.*
 
 ## Using the forecast
 
